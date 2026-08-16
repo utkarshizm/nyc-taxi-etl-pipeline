@@ -1,12 +1,34 @@
 # Databricks notebook: databricks_nyc_taxi_etl
-# Parameterized by year/month so ADF can pass in "which month to process"
-# for a scheduled monthly run, instead of a hardcoded file.
+# Parameterized by year/month, matching NYC TLC's real publish cadence
+# (a given month's data is typically released ~6-8 weeks later).
+#
+# Widgets default to an empty string. If left empty (the normal case for
+# a scheduled run), the notebook computes "2 months before today" itself,
+# so the monthly schedule always processes the newly-available month
+# without anyone needing to update a hardcoded parameter by hand.
+# For a manual backfill, just pass explicit year/month values as Job
+# parameters when triggering a run and they'll override the default.
 
-dbutils.widgets.text("year", "2025")
-dbutils.widgets.text("month", "01")
+from datetime import datetime, timezone
+
+dbutils.widgets.text("year", "")
+dbutils.widgets.text("month", "")
 
 YEAR = dbutils.widgets.get("year")
 MONTH = dbutils.widgets.get("month")
+
+if not YEAR or not MONTH:
+    now = datetime.now(timezone.utc)
+    target_month = now.month - 3
+    target_year = now.year
+    if target_month <= 0:
+        target_month += 12
+        target_year -= 1
+    YEAR = str(target_year)
+    MONTH = f"{target_month:02d}"
+    print(f"No year/month passed in — defaulting to {YEAR}-{MONTH} (3 months before today, {now.date()}).")
+else:
+    print(f"Using explicitly provided year/month: {YEAR}-{MONTH}")
 
 SOURCE_URL = f"https://d37ci6vzurychx.cloudfront.net/trip-data/yellow_tripdata_{YEAR}-{MONTH}.parquet"
 CATALOG = "workspace"
@@ -16,10 +38,33 @@ SCHEMA = "default"
 # Bronze — download and persist raw data as a managed Delta table
 # ---------------------------------------------------------------------------
 import pandas as pd
+import os
+import urllib.error
+import urllib.request
 
-# Serverless compute blocks writes outside /Workspace, so pull via pandas
-# first (same pattern as the Titanic Databricks notebook) then hand off to Spark
-raw_pdf = pd.read_parquet(SOURCE_URL)
+# Serverless compute blocks writes outside /Workspace, so stage the file in
+# a Unity Catalog volume instead. Check the volume first (avoids
+# re-downloading a month we already have), and only hit the TLC URL if it's
+# genuinely missing.
+spark.sql("CREATE VOLUME IF NOT EXISTS workspace.default.staging_volume")
+staging_path = f"/Volumes/{CATALOG}/{SCHEMA}/staging_volume/yellow_tripdata_{YEAR}_{MONTH}.parquet"
+
+if not os.path.exists(staging_path):
+    print(f"{staging_path} not found — downloading from TLC ({SOURCE_URL})...")
+    try:
+        urllib.request.urlretrieve(SOURCE_URL, staging_path)
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(
+            f"Could not download {YEAR}-{MONTH} from NYC TLC (HTTP {e.code}). "
+            f"This usually means TLC hasn't published this month yet — check "
+            f"https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page "
+            f"for the latest available month, and either wait or pass an "
+            f"explicit, known-available year/month as Job parameters."
+        ) from e
+else:
+    print(f"File already exists at {staging_path}")
+
+raw_pdf = pd.read_parquet(staging_path)
 raw_df = spark.createDataFrame(raw_pdf).select(
     "VendorID", "tpep_pickup_datetime", "tpep_dropoff_datetime",
     "passenger_count", "trip_distance", "PULocationID", "DOLocationID",
