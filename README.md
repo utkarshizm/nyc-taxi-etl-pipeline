@@ -124,3 +124,7 @@ below for the fix.
 - Revisit the Azure Data Factory design (`pipeline_NYCTaxiETL.json`) as a
   follow-up if targeting roles that specifically want ADF experience
 
+## Author
+
+**Utkarsh Pandey**
+· pandeyutkarsh060@gmail.com
