@@ -1,0 +1,32 @@
+{
+  "name": "TR_NYCTaxi_Monthly",
+  "type": "Microsoft.DataFactory/factories/triggers",
+  "properties": {
+    "description": "Fires monthly on the 5th at 03:00 UTC, processing the month from two months prior — matches the NYC TLC publish lag (a given month's data is typically released ~6-8 weeks later).",
+    "type": "ScheduleTrigger",
+    "typeProperties": {
+      "recurrence": {
+        "frequency": "Month",
+        "interval": 1,
+        "startTime": "2026-09-05T03:00:00Z",
+        "timeZone": "UTC",
+        "schedule": {
+          "monthDays": [5]
+        }
+      }
+    },
+    "pipelines": [
+      {
+        "pipelineReference": {
+          "referenceName": "PL_NYCTaxi_Bronze_Silver_Gold",
+          "type": "PipelineReference"
+        },
+        "parameters": {
+          "target_year": "@formatDateTime(addMonths(trigger().scheduledTime, -2), 'yyyy')",
+          "target_month": "@formatDateTime(addMonths(trigger().scheduledTime, -2), 'MM')",
+          "alert_webhook_url": "<your-teams-or-slack-incoming-webhook-url>"
+        }
+      }
+    ]
+  }
+}

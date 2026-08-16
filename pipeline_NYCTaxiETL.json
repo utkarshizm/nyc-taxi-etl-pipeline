@@ -1,0 +1,111 @@
+{
+  "name": "PL_NYCTaxi_Bronze_Silver_Gold",
+  "type": "Microsoft.DataFactory/factories/pipelines",
+  "properties": {
+    "description": "Orchestrates the monthly NYC yellow taxi ETL notebook on Databricks. Parameters default to two months before the current run date, matching the NYC TLC publish lag, but can be overridden for backfills.",
+    "activities": [
+      {
+        "name": "Run_NYCTaxi_ETL_Notebook",
+        "type": "DatabricksNotebook",
+        "dependsOn": [],
+        "policy": {
+          "timeout": "0.03:00:00",
+          "retry": 1,
+          "retryIntervalInSeconds": 300,
+          "secureOutput": false,
+          "secureInput": false
+        },
+        "typeProperties": {
+          "notebookPath": "/Workspace/nyc_taxi_etl/databricks_nyc_taxi_etl",
+          "baseParameters": {
+            "year": {
+              "value": "@pipeline().parameters.target_year",
+              "type": "Expression"
+            },
+            "month": {
+              "value": "@pipeline().parameters.target_month",
+              "type": "Expression"
+            }
+          }
+        },
+        "linkedServiceName": {
+          "referenceName": "LS_AzureDatabricks_Titanic",
+          "type": "LinkedServiceReference"
+        }
+      },
+      {
+        "name": "Validate_NYCTaxi_Gold",
+        "type": "DatabricksNotebook",
+        "dependsOn": [
+          {
+            "activity": "Run_NYCTaxi_ETL_Notebook",
+            "dependencyConditions": ["Succeeded"]
+          }
+        ],
+        "policy": {
+          "timeout": "0.00:30:00",
+          "retry": 0,
+          "retryIntervalInSeconds": 30,
+          "secureOutput": false,
+          "secureInput": false
+        },
+        "typeProperties": {
+          "notebookPath": "/Workspace/nyc_taxi_etl/validate_nyc_taxi_gold",
+          "baseParameters": {
+            "expected_min_rows": {
+              "value": "1000000",
+              "type": "Expression"
+            }
+          }
+        },
+        "linkedServiceName": {
+          "referenceName": "LS_AzureDatabricks_Titanic",
+          "type": "LinkedServiceReference"
+        }
+      },
+      {
+        "name": "Send_Failure_Alert",
+        "type": "WebActivity",
+        "dependsOn": [
+          {
+            "activity": "Validate_NYCTaxi_Gold",
+            "dependencyConditions": ["Failed"]
+          }
+        ],
+        "policy": {
+          "timeout": "0.00:05:00",
+          "retry": 0,
+          "retryIntervalInSeconds": 30,
+          "secureOutput": false,
+          "secureInput": false
+        },
+        "typeProperties": {
+          "url": "@pipeline().parameters.alert_webhook_url",
+          "method": "POST",
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "value": "{\"text\": \"NYC Taxi ETL pipeline failed for @{pipeline().parameters.target_year}-@{pipeline().parameters.target_month} at @{utcnow()}. Check ADF run for pipeline PL_NYCTaxi_Bronze_Silver_Gold.\"}",
+            "type": "Expression"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "target_year": {
+        "type": "string",
+        "defaultValue": "2025"
+      },
+      "target_month": {
+        "type": "string",
+        "defaultValue": "01"
+      },
+      "alert_webhook_url": {
+        "type": "string",
+        "defaultValue": "<your-teams-or-slack-incoming-webhook-url>"
+      }
+    },
+    "annotations": ["medallion-architecture", "nyc-taxi-etl", "databricks", "scale-test"]
+  }
+}
